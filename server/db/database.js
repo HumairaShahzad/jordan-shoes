@@ -1,15 +1,26 @@
-const Database = require('better-sqlite3');
-const fs = require('fs');
-const path = require('path');
+const { createClient } = require('@libsql/client');
+require('dotenv').config();
 
-const DB_PATH = path.join(__dirname, 'database.sqlite');
+// Local file when no Turso URL is set, Turso cloud when it is
+const db = createClient({
+  url: process.env.TURSO_DATABASE_URL || 'file:db/local.sqlite',
+  authToken: process.env.TURSO_AUTH_TOKEN,
+});
 
-const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+// Turn on foreign keys for this connection and run the schema once
+async function init() {
+  await db.execute('PRAGMA foreign_keys = ON');
+  const fs = require('fs');
+  const path = require('path');
+  const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
+  // Run each statement separately
+  const statements = schema
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const sql of statements) {
+    await db.execute(sql);
+  }
+}
 
-// Create tables if they don't exist yet
-const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
-db.exec(schema);
-
-module.exports = db;
+module.exports = { db, init };

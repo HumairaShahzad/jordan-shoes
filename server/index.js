@@ -1,5 +1,7 @@
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const { init } = require('./db/database');
 
 const productRoutes = require('./routes/products');
 const categoryRoutes = require('./routes/categories');
@@ -13,8 +15,13 @@ const chatRoutes = require('./routes/chat');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors({ origin: 'http://localhost:5173' })); // Vite dev server
+const allowedOrigins = ['http://localhost:5173', process.env.FRONTEND_URL].filter(Boolean);
+app.use(cors({ origin: allowedOrigins }));
 app.use(express.json());
+
+app.get('/', (req, res) => {
+  res.send('Jordan Shoes API is running. Try /api/products');
+});
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
@@ -27,17 +34,22 @@ app.use('/api/wishlist', wishlistRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/chat', chatRoutes);
 
-// 404 for unknown API routes
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Route not found' });
 });
 
-// Central error handler
 app.use((err, req, res, next) => {
   console.error(err);
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running at http://localhost:${PORT}`);
-});
+init()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Server running at http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Could not connect to the database:', err.message);
+    process.exit(1);
+  });

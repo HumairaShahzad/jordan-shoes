@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const db = require('./database');
+const { db } = require('./database');
 
 const CATEGORIES = [
   { name: 'Men', slug: 'men' },
@@ -48,72 +48,76 @@ const PRODUCTS = [
     sizes: { '2': 3, '3': 4, '4': 4, '5': 2 } },
 ];
 
-function seed() {
-  const load = db.transaction(() => {
-    // Clear existing data (children first because of foreign keys)
-    db.exec(`
-  DELETE FROM order_items;
-  DELETE FROM orders;
-  DELETE FROM cart_items;
-  DELETE FROM wishlist;
-  DELETE FROM product_sizes;
-  DELETE FROM product_images;
-  DELETE FROM products;
-  DELETE FROM categories;
-`);
+async function seed() {
+  await db.batch([
+    'DELETE FROM order_items',
+    'DELETE FROM orders',
+    'DELETE FROM cart_items',
+    'DELETE FROM wishlist',
+    'DELETE FROM product_sizes',
+    'DELETE FROM product_images',
+    'DELETE FROM products',
+    'DELETE FROM categories',
+  ], 'write');
 
-    const insertCategory = db.prepare('INSERT INTO categories (name, slug) VALUES (?, ?)');
-    const categoryIds = {};
-    for (const c of CATEGORIES) {
-      categoryIds[c.slug] = insertCategory.run(c.name, c.slug).lastInsertRowid;
+  const categoryIds = {};
+  for (const c of CATEGORIES) {
+    const r = await db.execute({
+      sql: 'INSERT INTO categories (name, slug) VALUES (?, ?)',
+      args: [c.name, c.slug],
+    });
+    categoryIds[c.slug] = Number(r.lastInsertRowid);
+  }
+
+  for (const p of PRODUCTS) {
+    const r = await db.execute({
+      sql: 'INSERT INTO products (name, brand, description, price, category_id) VALUES (?, ?, ?, ?, ?)',
+      args: [p.name, p.brand, p.description, p.price, categoryIds[p.category]],
+    });
+    const productId = Number(r.lastInsertRowid);
+
+    const label = encodeURIComponent(p.name);
+    await db.execute({
+      sql: 'INSERT INTO product_images (product_id, url, position) VALUES (?, ?, ?)',
+      args: [productId, `https://placehold.co/800x800?text=${label}`, 0],
+    });
+    await db.execute({
+      sql: 'INSERT INTO product_images (product_id, url, position) VALUES (?, ?, ?)',
+      args: [productId, `https://placehold.co/800x800?text=${label}+Side`, 1],
+    });
+
+    for (const [size, stock] of Object.entries(p.sizes)) {
+      await db.execute({
+        sql: 'INSERT INTO product_sizes (product_id, size, stock) VALUES (?, ?, ?)',
+        args: [productId, size, stock],
+      });
     }
+  }
 
-    const insertProduct = db.prepare(
-      'INSERT INTO products (name, brand, description, price, category_id) VALUES (?, ?, ?, ?, ?)'
-    );
-    const insertImage = db.prepare(
-      'INSERT INTO product_images (product_id, url, position) VALUES (?, ?, ?)'
-    );
-    const insertSize = db.prepare(
-      'INSERT INTO product_sizes (product_id, size, stock) VALUES (?, ?, ?)'
-    );
-
-    for (const p of PRODUCTS) {
-      const productId = insertProduct.run(
-        p.name, p.brand, p.description, p.price, categoryIds[p.category]
-      ).lastInsertRowid;
-
-      // Placeholder images; replace with real shoe photos later
-      const label = encodeURIComponent(p.name);
-      insertImage.run(productId, `https://placehold.co/800x800?text=${label}`, 0);
-      insertImage.run(productId, `https://placehold.co/800x800?text=${label}+Side`, 1);
-
-      for (const [size, stock] of Object.entries(p.sizes)) {
-        insertSize.run(productId, size, stock);
-      }
-    }
-
-    // Demo admin account (INSERT OR IGNORE so it isn't duplicated)
-    const adminHash = bcrypt.hashSync('admin123', 10);
-    db.prepare(
-      `INSERT OR IGNORE INTO users (name, email, password_hash, role)
-       VALUES ('Store Admin', 'admin@jordan.local', ?, 'admin')`
-    ).run(adminHash);
+  const adminHash = bcrypt.hashSync('admin123', 10);
+  await db.execute({
+    sql: `INSERT OR IGNORE INTO users (name, email, password_hash, role)
+          VALUES ('Store Admin', 'admin@jordan.local', ?, 'admin')`,
+    args: [adminHash],
   });
 
-  load();
-
-  return {
-    categories: CATEGORIES.length,
-    products: PRODUCTS.length,
-  };
+  return { categories: CATEGORIES.length, products: PRODUCTS.length };
 }
 
 module.exports = seed;
 
-// Allow running from terminal: npm run seed
 if (require.main === module) {
-  const result = seed();
-  console.log(`Sample data loaded: ${result.products} products in ${result.categories} categories.`);
-  console.log('Admin login: admin@jordan.local / admin123');
+  require('dotenv').config();
+  const { init } = require('./database');
+  init()
+    .then(() => seed())
+    .then((result) => {
+      console.log(`Sample data loaded: ${result.products} products in ${result.categories} categories.`);
+      console.log('Admin login: admin@jordan.local / admin123');
+      process.exit(0);
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
 }
