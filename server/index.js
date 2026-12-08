@@ -43,13 +43,19 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-init()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`Server running at http://localhost:${PORT}`);
+if (!process.env.VERCEL) {
+  init()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`Server running at http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Could not connect to the database:', err.message);
+      process.exit(1);
     });
-  })
-  .catch((err) => {
-    console.error('Could not connect to the database:', err.message);
-    process.exit(1);
-  });
+} else {
+  init().catch((err) => console.error('Database init failed:', err.message));
+}
+
+module.exports = app;
